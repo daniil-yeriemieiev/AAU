@@ -57,7 +57,7 @@ signal rx_shift : std_logic_vector(G_BITS - 1 downto 0);
 signal tx_shift : std_logic_vector(G_BITS - 1 downto 0);
 -- 5-bit counter for the number of received bits
 -- Counts up to G_BITS + 1 to detect frames longer than G_BITS bits
-signal bit_counter : integer range 0 to G_BITS;
+signal bit_counter : integer range 0 to G_BITS + 1;
 -- Indicates that an SPI frame is active
 -- Prevents processing a frame interrupted by reset
 signal frame_active : std_logic;
@@ -138,49 +138,61 @@ end process;
 
 -- 8. Received bit counter
 -- Counts SCLK rising edges during an active frame
+
 p_bit_counter : process(clk)
 begin
     if rising_edge(clk) then
-        if rst = '1' then 
-            bit_counter <= (others => '0');
-            elsif cs_fe = '1' then
-                bit_counter <= (others => '0');
-            elsif (cs_sync = '0' and sclk_re = '1' and 
-                    frame_active = '1' and bit_counter < G_BITS + 1) then
+        if rst = '1' then
+            bit_counter <= 0;
+
+        elsif cs_fe = '1' then
+            bit_counter <= 0;
+
+        elsif cs_sync = '0' and
+              sclk_re = '1' and
+              frame_active = '1' then
+
+            if bit_counter < G_BITS + 1 then
                 bit_counter <= bit_counter + 1;
             end if;
+
         end if;
     end if;
 end process;
 
+
 -- 9. Frame validation
 -- Generates frame start-end pulses and reports invalid frame 
 -- Updates data_out ONLY after receiving exactly G_BITS bits
+
 p_frame_check : process(clk)
 begin
     if rising_edge(clk) then
-        fr_end <= '0' ;
+
+        fr_end   <= '0';
         fr_error <= '0';
         fr_start <= '0';
+
         if rst = '1' then
             data_out <= (others => '0');
         else
-            if cs_fe = '1' then 
-                fr_start<= '1';  
+            if cs_fe = '1' then
+                fr_start <= '1';
             end if;
-            if (cs_re = '1' and frame_active = '1') then 
+
+            if cs_re = '1' and frame_active = '1' then
                 fr_end <= '1';
+
+                if bit_counter /= G_BITS then
+                    fr_error <= '1';
+                else
+                    data_out <= rx_shift;
+                end if;
+
             end if;
-            if bit_counter  /= G_BITS then   
-                fr_error <= '1' ;
-            else  
-                data_out  <= rx_shift;
-            end if;
-        end if;    
+        end if;
     end if;
-     
-end if;
-end process;     
+end process;
 
 -- 10. Frame activitz control
 -- Tracks frame boundaries and ignores frames interrupted by reset
