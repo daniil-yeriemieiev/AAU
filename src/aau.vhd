@@ -90,20 +90,38 @@ architecture rtl of aau is
         );
     end component arith_unit;
 
+    -- 2-FF synchronous reset synchronizer (REQ_AAU_G_002, REQ_AAU_G_004)
+    signal rst_meta : std_logic := '1';
+    signal rst_sync : std_logic := '1';
+
+    -- Instructs Vivado to place both synchronizer FFs in the same slice and prevent SRL inference (MTBF optimization)
+    attribute ASYNC_REG : string;
+    attribute ASYNC_REG of rst_meta, rst_sync : signal is "TRUE";
+
     signal sig_fr_start, sig_fr_end, sig_fr_error : std_logic;
-    signal sig_data_spi_pkt, sig_data_pkt_spi : std_logic_vector(c_BITS - 1 downto 0);
-    signal sig_load_data : std_logic;
-    signal sig_add_res, sig_mul_res : std_logic_vector(c_BITS - 1 downto 0);
-    signal sig_fr1, sig_fr2 : std_logic_vector(c_BITS - 1 downto 0);
-    signal sig_we_fr1, sig_we_fr2 : std_logic;
+    signal sig_data_spi_pkt, sig_data_pkt_spi     : std_logic_vector(c_BITS - 1 downto 0);
+    signal sig_load_data                          : std_logic;
+    signal sig_add_res, sig_mul_res               : std_logic_vector(c_BITS - 1 downto 0);
+    signal sig_fr1, sig_fr2                       : std_logic_vector(c_BITS - 1 downto 0);
+    signal sig_we_fr1, sig_we_fr2                 : std_logic;
 begin
+
+    -- Synchronize external asynchronous reset into clk domain
+    p_rst_sync : process(clk)
+    begin
+        if rising_edge(clk) then
+            rst_meta <= rst;
+            rst_sync <= rst_meta;
+        end if;
+    end process p_rst_sync;
+
     spi_if_inst : spi_if
         generic map (
             G_BITS => c_BITS
         )
         port map (
             clk       => clk,
-            rst       => rst,
+            rst       => rst_sync,
 
             SCLK      => SCLK,
             CS_b      => CS_b,
@@ -126,7 +144,7 @@ begin
         )
         port map (
             clk       => clk,
-            rst       => rst,
+            rst       => rst_sync,
 
             fr_start  => sig_fr_start,
             fr_end    => sig_fr_end,
@@ -148,7 +166,7 @@ begin
         )
         port map (
             clk      => clk,
-            rst      => rst,
+            rst      => rst_sync,
 
             data_fr1 => sig_fr1,
             we_fr1   => sig_we_fr1,
