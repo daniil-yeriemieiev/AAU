@@ -156,6 +156,69 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
 #### **CP_AAU_I_024**:
   Verified automatically across all tests. The first 16 bits shifted out (`MISO_frame1`) must inherently contain the addition result, and the second 16 bits (`MISO_frame2`) must contain the multiplication result.
 
+## Verification Strategy & Testbench Architecture
+
+To achieve thorough functional and robustness coverage beyond minimal requirement checks, verification is built around a **self-checking VHDL testbench** paired with a **Python orchestration layer** for multi-seed regression runs and CI integration.
+
+### Key Components
+* **Configurable SPI Master BFM:** An extended `send_frame` procedure supporting dynamic `SCLK` periods, variable bit counts (`0`–`64` bits), custom `CS_b` setup/hold times, asymmetric `SCLK` duty cycles, and configurable bit ordering (`LSb`/`MSb` first).
+* **Golden Reference Model & Scoreboard:** A behavioral Q8.8 model running inside the testbench alongside the DUT. It tracks the expected packet state (`WAIT_FR1`/`WAIT_FR2`), mirrors timeout and frame-error rules, computes exact signed addition and multiplication with `floor` rounding and saturation, and compares every `MISO` transaction automatically.
+* **Functional Coverage Counters:** Built-in coverage bins count hits across all `CP_AAU_*` coverpoints, overflow polarities, `floor` truncation cases, clock speeds, frame lengths, and timeout boundaries, printing a coverage summary at the end of each run.
+* **Passive Output Monitor:** A background process continuously inspects `MISO` after reset to detect any `'U'`/`'X'` propagation or unexpected transitions outside the system clock edge (`REQ_AAU_G_003`).
+
+### Three-Phase Execution Flow
+1. **Phase 1 — Directed Tests:** Deterministic test cases mapping 1-to-1 to every `CP_AAU_*` requirement in the Verification Matrix.
+2. **Phase 2 — Corner-Case Matrix:** Exhaustive Cartesian product ($8 \times 8 = 64$ pairs) of critical signed boundary values: `{-32768, -32767, -256, -1, 0, 1, 256, 32767}`.
+3. **Phase 3 — Constrained-Random Fuzzing:** Pseudo-random stimulus generation using `IEEE.math_real.uniform` seeded via testbench generics (`G_SEED1`, `G_SEED2`). Randomly varies operand values (weighted toward boundary zones), `SCLK` frequencies (`1 MHz` / `100 kHz` / `10 kHz`), inter-frame gaps (including the `1.0–1.1 ms` boundary), malformed frames, and periodic resets.
+
+---
+
+## Extended Verification Tests (Beyond Requirements Matrix)
+
+In addition to the mandatory requirements, the following stress, timing, robustness, and architectural tests are planned and documented under `EXT_*` identifiers:
+
+| Test ID | Category | Method | Description & Verification Goal |
+| :--- | :--- | :---: | :--- |
+| **EXT_01** | Timer Tolerance Sweep | S | Sweeps inter-frame delay around the `1.1 ms` threshold (`990 us`, `1000 us`, `1099.9 us`, `1100 us ± 5·clk`, `1101 us`, `2 ms`, `3 ms`) to verify exact timeout cutoff and synchronizer latency margin. |
+| **EXT_02** | Timer Behavior on Invalid Frames | S | Tests two cases: (1) corrupted 1st frame followed by `500 us` delay does not start the timer; (2) valid 1st frame $\rightarrow$ `700 us` $\rightarrow$ corrupted 2nd frame $\rightarrow$ `700 us` $\rightarrow$ valid 2nd frame (total `1.4 ms`), verifying documented timer reset behavior on `fr_error`. |
+| **EXT_03** | Min Inter-Packet Gap | S | Compresses the idle gap between consecutive SPI packets from `500 ns` down to `10 ns` to confirm the exact minimum recovery time required by the `spi_if` $\rightarrow$ `pkt_ctrl` $\rightarrow$ `arith_unit` pipeline (~`40–50 ns`). |
+| **EXT_04** | SPI Timing Parameters | S | Verifies minimum `CS_b` setup/hold margins, asymmetric `SCLK` duty cycles (`20/80` and `80/20`), and non-integer-multiple `SCLK` periods (`997 ns`, `1003 ns`) to sweep all phase alignments against the `10 ns` system clock. |
+| **EXT_05** | Dynamic `SCLK` Switching | S | Changes `SCLK` frequency mid-packet (e.g., Frame 1 at `10 kHz`, Frame 2 at `1 MHz` and vice versa) to verify frequency independence between frames. |
+| **EXT_06** | Multi-Slave Bus Immunity | S | Drives continuous `SCLK` and `MOSI` traffic while `CS_b = '1'` (both in `WAIT_FR1` and `WAIT_FR2`) to ensure AAU ignores transactions addressed to other SPI slaves. |
+| **EXT_07** | Reset Synchronization & Mid-Frame Reset | S | Asserts `rst` mid-frame (e.g., at bit 7) and releases it while `CS_b` is still `'0'` (verifying `frame_active` ignores the remainder); asserts `rst` in `WAIT_FR2`; sweeps asynchronous `rst` deassertion across `1–9 ns` offsets relative to `clk`. |
+| **EXT_08** | Cold-Start & Minimum Reset Pulse | S | Verifies clean `0x0000` output on the first valid or invalid packet after reset (no `'U'`/`'X'`) and tests minimum-width (`1–2 clk`) reset pulses. |
+| **EXT_09** | Negative `floor` Near Zero | S | Computes `-1 * 1` (`-0.0039 * 0.0039`): internal result `-1 / 256 = -0.00390625` must round down to `-1` (`0xFFFF`), not `0`, proving true `floor` rounding rather than truncation toward zero. |
+| **EXT_10** | Two's Complement `-128.0` Traps | S | Verifies edge cases of `0x8000`: `0x8000 * 0x8000` $\rightarrow$ `0x7FFF`, `0x8000 * 0xFF00` (`-128 * -1`) $\rightarrow$ `0x7FFF`, `0x8000 * 0x0100` (`-128 * +1`) $\rightarrow$ `0x8000`, and `0x8000 * 0x0101` (`-128.5`) $\rightarrow$ `0x8000` (exact negative multiplication overflow boundary). |
+| **EXT_11** | Algebraic Invariants | S | Verifies commutativity (`(A, B)` vs `(B, A)`), additive/multiplicative identities (`+0`, `*0`, `*1.0`), and opposite-sign boundary addition (`0x7FFF + 0x8000 = 0xFFFF`) without false overflow. |
+| **EXT_12** | Bit Counter Saturation | S | Sends frames of length `0`, `1`, `15`, `17`, `32`, and `64` bits to verify `bit_counter` saturates at `G_BITS + 1` without wrapping back to `16`. |
+| **EXT_13** | Back-to-Back Pipeline Stress | S | Streams 50+ consecutive valid packets at minimal inter-frame and inter-packet spacing to verify zero pipeline hazards or stale-data leakage. |
+| **EXT_14** | `MISO` Glitch & Unknown-State Monitor | S | Passive monitor ensures `MISO` remains strictly free of `'U'`/`'X'` states and glitch transitions across all RTL and Post-Implementation simulations. |
+| **EXT_15** | FSM SEE Recovery (`REQ_AAU_G_005`) | R / S (Post-Synth) | Confirms Vivado synthesis preserves `fsm_safe_state = "reset_state"`, followed by Post-Synthesis simulation using Tcl `add_force` to inject illegal one-hot states (e.g., `"0000"`, `"1111"`) and observe automatic recovery to `WAIT_FR1`. |
+| **EXT_16** | Synchronizer MTBF Analysis (Artix-7) | A | Analytical calculation using $\text{MTBF} = \frac{e^{t_{res}/\tau}}{T_0 \cdot f_{clk} \cdot f_{data}}$ combined with Vivado `report_synchronizer_mtbf` after Place & Route (with `ASYNC_REG = "TRUE"` applied to all 2-FF chains). |
+
+---
+
+## Logging, Anti-Snowball Mechanism & Regression Execution
+
+### Dual-File Logging (`std.textio`)
+* **`sim_errors.log`:** Records every mismatch with full reproduction context (simulation time, phase, `pkt_id`, active `(seed1, seed2)`, `SCLK` period, frame bit counts, inter-frame gap, `MOSI` inputs, expected vs. actual `MISO` outputs), followed by the final functional coverage summary and overall `PASS`/`FAIL` status.
+* **`sim_trace.csv`** *(optional, enabled via `G_LOG_ALL`)*: Full transaction trace for post-simulation analysis and coverage plotting in Python.
+
+### Non-Blocking Execution & Anti-Snowball Recovery
+Because SPI responses lag by one packet, a single state desynchronization between the DUT and the Golden Model could cause all subsequent random packets to fail in a cascade ("error snowball"). To prevent false cascades while keeping long runs unattended:
+1. **Continue on Error:** Mismatches log detailed diagnostics and increment `total_errors` and `consec_errors` instead of aborting the simulation. Any passing packet resets `consec_errors := 0`.
+2. **Automatic Resynchronization:** If `consec_errors >= 3`, the testbench logs a `[RESYNC]` event, asserts a clean synchronous reset to both the DUT and the Golden Model, clears `consec_errors`, and resumes testing with fresh stimuli.
+3. **Periodic Planned Resets:** Every `N` random packets (e.g., `200`), the testbench injects a scheduled reset (including mid-transaction resets) to verify recovery while still allowing long uninterrupted sequences to catch slow state drift.
+4. **Hard Error Cap:** If `total_errors` reaches a safety ceiling (e.g., `1000`), the run terminates gracefully to avoid flooding disk space during unattended overnight runs.
+
+### Local Soak Testing & CI Automation
+* **Local Multi-Core Soak Runner (Python + GHDL):** Launches parallel GHDL simulation workers across CPU cores with unique `(G_SEED1, G_SEED2)` pairs for a configurable wall-clock duration (e.g., overnight), aggregating all logs and errors into a single report.
+* **GitHub Actions CI (`.github/workflows/verify.yml`):**
+  * *Push / PR Gate:* Compiles RTL in GHDL and runs Directed + Corner-Case + `1,000` Random packets; uploads `sim_errors.log` as an artifact and fails the check if `total_errors > 0`.
+  * *Scheduled / Manual Extended Run:* Supports `workflow_dispatch` / nightly cron jobs with configurable packet count and seeds for extended stress testing.
+
+---
+
 ## Schematic
 
 ![General Schematic](docs/images/top_design.png)
