@@ -40,18 +40,18 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
 | 🔳 | **REQ_AAU_G_005** | FSM Safe Implementation | All FSMs should be protected against environmental effects such as SEE to ensure no FSM can stuck in non-operational state. | X | (X) | | The `when others =>` clause is implemented in all FSMs to handle undefined states, routing them safely to a known IDLE/reset condition. | Synthesis attribute like `fsm_safe_state` can also be considered. |
 | 🔳 | **REQ_AAU_G_006** | Documentation | As a minimum, following points shall be documented: Development flow, Description of design, Verification plan, Verification description, Verification report, Implementation report. | X | | | | |
 | ✅ | **REQ_AAU_F_010** | Auxiliary Arithmetic Unit | The Arithmetic Unit shall perform two operations with signed numbers, addition and multiplication. | X | | | All mathematical signals inside [`arith_unit`](./src/arith_unit.vhd) utilize the standard VHDL `signed` type. | Standard (important: signed numbers). |
-| 🔳 | **REQ_AAU_F_011** | Format of numbers | The AAU shall perform operations in fixed-point arithmetic with 16 bit numbers, where whole part is 8 bits and fractional part is 8 bits. | | X | | `CP_AAU_F_011` | Implicit in `signed(15 downto 0)`. Align bits properly after multiplication. |
-| 🔳 | **REQ_AAU_F_012** | Number rounding | Where rounding of results of arithmetic operations is necessary, floor method shall be used. | | X | | `CP_AAU_F_012` | Floor rounding in 2's complement is simply truncating (dropping) the extra LSBs. |
-| 🔳 | **REQ_AAU_F_013** | Overflow of arithmetic operations | When result of arithmetic operation overflows, the result shall be saturated to maximum positive or negative value (0x7FFF, 0x8000). | | X | | `CP_AAU_F_013` | Range: `[-128.0; 127.996]`. Saturated to `0x8000` or `0x7FFF`. |
-| 🔳 | **REQ_AAU_I_020** | SPI clock frequency | The AAU interface shall be compatible with SPI clock (SCLK) 10 kHz, 100 kHz and 1 MHz. | | X | | `CP_AAU_I_020` | |
-| 🔳 | **REQ_AAU_I_021** | Bit ordering | In data transfer, LSb shall be sent first. | | X | | `CP_AAU_I_021` | LSb first: shift incoming `MOSI` bit into MSb and shift the register right. |
-| 🔳 | **REQ_AAU_I_022** | Incomplete frame | Frame with wrong number of bits shall be ignored. | | X | | `CP_AAU_I_022` | Only the corrupted frame is ignored; packets are assembled strictly from valid frames. |
-| 🔳 | **REQ_AAU_I_023** | Link reset | When reception of the second frame of a packet is not started in 1ms after the first frame was received, such packet shall be considered invalid. | | X | | `CP_AAU_I_023` | Requires a timer. Max counter value depends on the system `clk` frequency, plus a `100 us` tolerance margin. |
-| 🔳 | **REQ_AAU_I_024** | Packet format | Arithmetic results shall be sent out to master in the following order: 1. Sum 2. Product | | X | | `CP_AAU_I_024` | |
+| 🔳 | **REQ_AAU_F_011** | Format of numbers | The AAU shall perform operations in fixed-point arithmetic with 16 bit numbers, where whole part is 8 bits and fractional part is 8 bits. | | X | | [`CP_AAU_F_011`](#cp_aau_f_011) | Implicit in `signed(15 downto 0)`. Align bits properly after multiplication. |
+| 🔳 | **REQ_AAU_F_012** | Number rounding | Where rounding of results of arithmetic operations is necessary, floor method shall be used. | | X | | [`CP_AAU_F_012`](#cp_aau_f_012) | Floor rounding in 2's complement is simply truncating (dropping) the extra LSBs. |
+| 🔳 | **REQ_AAU_F_013** | Overflow of arithmetic operations | When result of arithmetic operation overflows, the result shall be saturated to maximum positive or negative value (0x7FFF, 0x8000). | | X | | [`CP_AAU_F_013`](#cp_aau_f_013) | Range: `[-128.0; 127.996]`. Saturated to `0x8000` or `0x7FFF`. |
+| 🔳 | **REQ_AAU_I_020** | SPI clock frequency | The AAU interface shall be compatible with SPI clock (SCLK) 10 kHz, 100 kHz and 1 MHz. | | X | | [`CP_AAU_I_020`](#cp_aau_i_020) | |
+| ✅ | **REQ_AAU_I_021** | Bit ordering | In data transfer, LSb shall be sent first. | | X | | [`CP_AAU_I_021`](#cp_aau_i_021) | LSb first: shift incoming `MOSI` bit into MSb and shift the register right. |
+| ✅ | **REQ_AAU_I_022** | Incomplete frame | Frame with wrong number of bits shall be ignored. | | X | | [`CP_AAU_I_022`](#cp_aau_i_022) | Only the corrupted frame is ignored; packets are assembled strictly from valid frames. |
+| 🔳 | **REQ_AAU_I_023** | Link reset | When reception of the second frame of a packet is not started in 1ms after the first frame was received, such packet shall be considered invalid. | | X | | [`CP_AAU_I_023`](#cp_aau_i_023) | Requires a timer. Max counter value depends on the system `clk` frequency, plus a `100 us` tolerance margin. |
+| 🔳 | **REQ_AAU_I_024** | Packet format | Arithmetic results shall be sent out to master in the following order: 1. Sum 2. Product | | X | | [`CP_AAU_I_024`](#cp_aau_i_024) | |
 
 ### Test Examples (Coverpoints)
 
-* **CP_AAU_F_011**:
+#### **CP_AAU_F_011**:
   The Q8.8 format is achieved by multiplying a real number by $256 = 2^8$ (equivalent to an 8-bit left shift). Thus, sending the following inputs:
 
   * `MOSI_frame1` = 384 ($1.5 \times 256$)
@@ -74,7 +74,7 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
   * `MOSI_frame2` = 1178 ($\approx 1177.6 = 4.6 \times 256$)
   * `MISO_sum` = 1741 ($\approx 1740.8 = 6.8 \times 256$) -- $1741 / 256 = 6.800781$
 
-* **CP_AAU_F_012**:
+#### **CP_AAU_F_012**:
   Using the quantized values from the `CP_AAU_F_011` example, we evaluate the rounding behavior of the internal hardware during multiplication:
 
   * `MOSI_frame1` = 563
@@ -85,7 +85,7 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
 
   The fact that the output is exactly 2590 (and not mathematically rounded up to 2591) proves that the hardware implements the **floor** rounding method by truncating the lower 8 bits.
 
-* **CP_AAU_F_013**:
+#### **CP_AAU_F_013**:
   **Positive Overflow:**
 
   * `MOSI_frame1` = 25600 ($100.0 \times 256$)
@@ -106,10 +106,10 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
   * `MOSI_frame2` = -12800 ($-50.0 \times 256$)
   * `MISO_sum` = -38400 ($-150.0 \times 256$) $\Rightarrow$ Exceeds negative limit, saturates to `0x8000`.
 
-* **CP_AAU_I_020**:
+#### **CP_AAU_I_020**:
   Verified within a single testbench file. A timing variable/signal (e.g., `SCLK_per`) is manipulated directly in the VHDL test stimulus process. The test suite is executed sequentially with `SCLK_per` set to `100 us` (10 kHz), `10 us` (100 kHz), and `1 us` (1 MHz). The module must successfully receive packets and output correct calculations under all three frequency conditions.
 
-* **CP_AAU_I_021**:
+#### **CP_AAU_I_021**:
   Verified automatically across all tests. For instance, sending data with LSb first:
 
   * `MOSI_frame1` = 384
@@ -132,7 +132,7 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
 
   The output would correctly be `-1` and `0` regardless of whether the shift register processes MSb or LSb first. Non-symmetric inputs (like 384 and 576) are strictly required to validate this requirement.
 
-* **CP_AAU_I_022**:
+#### **CP_AAU_I_022**:
   Verified by sending frames with an incorrect number of bits (e.g., terminating `CS_b` prematurely after 15 bits, or sending a 17-bit frame).
   Only the corrupted frame itself is ignored—**not** the entire packet. A valid packet is assembled strictly from valid 16-bit frames. Conceptually, if 1 valid frame is sent, followed by 100 invalid frames, and then a 101st valid frame (within the link timeout), the resulting packet consists of the 1st and 101st frames.
 
@@ -143,7 +143,7 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
   4. In the subsequent packet, verify that `MISO` outputs the sum and product calculated strictly from `384` and `576`, proving the invalid frames were discarded without dropping the valid packet data.
   5. *(Edge case)*: Sending only invalid frames after reset (or after a completed packet) leaves the internal registers unchanged (zeros after reset, or the previous valid results).
 
-* **CP_AAU_I_023**:
+#### **CP_AAU_I_023**:
   Verified by manipulating the delay between the first and second frames. Because real-world physical implementations can have slight timing inaccuracies (e.g., clock drift and synchronization latency), a `100 us` tolerance margin is added to the `1 ms` timeout threshold (`1.1 ms`).
 
   1. Delay = `500 us`: Packet is processed, new output generated.
@@ -153,7 +153,7 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
 
   Extended delays (`2 ms`, `3 ms`) can also be tested to ensure the timeout counter modulates/resets correctly.
 
-* **CP_AAU_I_024**:
+#### **CP_AAU_I_024**:
   Verified automatically across all tests. The first 16 bits shifted out (`MISO_frame1`) must inherently contain the addition result, and the second 16 bits (`MISO_frame2`) must contain the multiplication result.
 
 ## Schematic
