@@ -1,6 +1,7 @@
 # Auxiliary Arithmetic Unit (AAU) - BPC-NDI
 
 ![Status](https://img.shields.io/badge/Status-In%20Progress-orange)
+[![AAU RTL Verification](https://github.com/daniil-yeriemieiev/AAU/actions/workflows/verify.yml/badge.svg)](https://github.com/daniil-yeriemieiev/AAU/actions/workflows/verify.yml)
 ![FPGA](https://img.shields.io/badge/FPGA-Xilinx%20Artix--7-blue)
 ![Language](https://img.shields.io/badge/Language-VHDL-green)
 
