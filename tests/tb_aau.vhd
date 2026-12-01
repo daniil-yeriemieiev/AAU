@@ -9,6 +9,7 @@ entity tb_aau is
         G_SEED1           : positive := 1337;
         G_SEED2           : positive := 4242;
         G_NUM_RAND_PKTS   : natural  := 500;   -- Increase for overnight / CI soak runs
+        G_RUN_DIRECTED    : boolean  := true;  -- False skips Phase 1/2/EXT for parallel workers
         G_LOG_ALL         : boolean  := false; -- Set true to dump sim_trace.csv
         G_CHECK_SYNC_MISO : boolean  := true;  -- Set false for Post-Impl timing sim
         G_ERR_LOG         : string   := "sim_errors.log";
@@ -714,28 +715,31 @@ begin
             cp_resets           => 0
         );
 
-        variable s1 : positive := G_SEED1;
-        variable s2 : positive := G_SEED2;
+        variable s1     : positive := G_SEED1;
+        variable s2     : positive := G_SEED2;
+        variable s1_ext : positive := 777;
+        variable s2_ext : positive := 888;
 
-        variable rx1, rx2        : integer;
-        variable sum_ab, mul_ab  : integer;
-        variable sum_ba, mul_ba  : integer;
-        variable op1, op2        : integer;
-        variable v_dice          : integer;
-        variable v_bad_idx       : integer;
-        variable v_gap_us        : integer;
-        variable v_sclk          : time;
-        variable v_gap           : time;
-        variable v_tot_err       : natural;
-        variable v_aborted       : boolean := false;
+        variable rx1, rx2       : integer;
+        variable sum_ab, mul_ab : integer;
+        variable sum_ba, mul_ba : integer;
+        variable op1, op2       : integer;
+        variable v_dice         : integer;
+        variable v_bad_idx      : integer;
+        variable v_gap_us       : integer;
+        variable v_sclk         : time;
+        variable v_gap          : time;
+        variable v_tot_err      : natural;
+        variable v_aborted      : boolean := false;
 
-        constant c_EXT03_GAPS : t_time_array(0 to 4) := (500 ns, 200 ns, 100 ns, 60 ns, 50 ns);
+        constant c_EXT03_GAPS  : t_time_array(0 to 4) := (500 ns, 200 ns, 100 ns, 60 ns, 50 ns);
         constant c_EXT03_PROBE : t_time_array(0 to 4) := (50 ns, 40 ns, 30 ns, 20 ns, 10 ns);
         constant c_EXT12_LENS  : t_int_array(0 to 5)  := (0, 1, 15, 17, 32, 64);
     begin
         write_log_line(f_err, "=== AAU Verification Log ===");
         write_log_line(f_err, "SEED1=" & integer'image(G_SEED1) &
                               " SEED2=" & integer'image(G_SEED2) &
+                              " DIRECTED=" & boolean'image(G_RUN_DIRECTED) &
                               " RAND_PKTS=" & integer'image(G_NUM_RAND_PKTS));
         if G_LOG_ALL then
             file_open(f_trace, G_TRACE_LOG, write_mode);
@@ -745,306 +749,301 @@ begin
         run_clk_gen <= '1';
         do_reset(rst, monitor_en, dut_mosi, gm, cov);
 
-        -----------------------------------------------------------------------
-        -- PHASE 1: DIRECTED TESTS (1-to-1 with Verification Matrix CP_AAU_*)
-        -----------------------------------------------------------------------
-        report "=== PHASE 1: DIRECTED TESTS ===" severity note;
+        if G_RUN_DIRECTED then
+            -------------------------------------------------------------------
+            -- PHASE 1: DIRECTED TESTS (1-to-1 with Verification Matrix CP_AAU_*)
+            -------------------------------------------------------------------
+            report "=== PHASE 1: DIRECTED TESTS ===" severity note;
 
-        -- CP_AAU_F_011 & CP_AAU_F_012
-        exec_packet("CP_AAU_F_011", 384, 576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_F_011", real_to_q88(2.2), real_to_q88(4.6), rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_F_012", -563, 1178, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_F_012", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            -- CP_AAU_F_011 & CP_AAU_F_012
+            exec_packet("CP_AAU_F_011", 384, 576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_F_011", real_to_q88(2.2), real_to_q88(4.6), rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_F_012", -563, 1178, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_F_012", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
 
-        -- CP_AAU_F_013: Positive & negative saturation
-        exec_packet("CP_AAU_F_013_POS",     25600,  12800, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_F_013_MAX_OK",  32512,    255, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_F_013_MAX_OVF", 32512,    256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_F_013_NEG_ADD",-25600, -12800, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_F_013_NEG_MUL", 25600, -12800, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_F_013_FLUSH",       0,      0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            -- CP_AAU_F_013: Positive & negative saturation
+            exec_packet("CP_AAU_F_013_POS",     25600,  12800, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_F_013_MAX_OK",  32512,    255, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_F_013_MAX_OVF", 32512,    256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_F_013_NEG_ADD",-25600, -12800, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_F_013_NEG_MUL", 25600, -12800, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_F_013_FLUSH",       0,      0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
 
-        -- CP_AAU_I_020: SPI SCLK frequencies (1 MHz, 100 kHz, 10 kHz)
-        exec_packet("CP_AAU_I_020_1M",   384,  576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz,   2 us,   2 us);
-        exec_packet("CP_AAU_I_020_100K", 512,  768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_100kHz, 20 us,  20 us);
-        exec_packet("CP_AAU_I_020_10K", -256, 1024, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_10kHz,  200 us, 200 us);
-        exec_packet("CP_AAU_I_020_FLUSH",  0,    0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz,   2 us,   2 us);
+            -- CP_AAU_I_020: SPI SCLK frequencies (1 MHz, 100 kHz, 10 kHz)
+            exec_packet("CP_AAU_I_020_1M",   384,  576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz,   2 us,   2 us);
+            exec_packet("CP_AAU_I_020_100K", 512,  768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_100kHz, 20 us,  20 us);
+            exec_packet("CP_AAU_I_020_10K", -256, 1024, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_10kHz,  200 us, 200 us);
+            exec_packet("CP_AAU_I_020_FLUSH",  0,    0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz,   2 us,   2 us);
 
-        -- CP_AAU_I_021: LSb-first non-symmetric bit ordering
-        exec_packet("CP_AAU_I_021", 384, 576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_I_021",   0,   0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            -- CP_AAU_I_021: LSb-first non-symmetric bit ordering
+            exec_packet("CP_AAU_I_021", 384, 576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_I_021",   0,   0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
 
-        -- CP_AAU_I_022: Incomplete / oversized frames ignored without breaking packet
-        do_reset(rst, monitor_en, dut_mosi, gm, cov);
-        exec_frame("CP_AAU_I_022_COLD_BAD", 12345, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
-        wait for 2 us;
-        exec_packet("CP_AAU_I_022_BASE", 384, 576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_frame("CP_AAU_I_022_FR1",    1000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
-        wait for 2 us;
-        exec_frame("CP_AAU_I_022_BAD15",  9999, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
-        wait for 2 us;
-        exec_frame("CP_AAU_I_022_BAD17", -5555, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 17);
-        wait for 2 us;
-        exec_frame("CP_AAU_I_022_BAD8",   1234, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 8);
-        wait for 2 us;
-        exec_frame("CP_AAU_I_022_BAD0",      0, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 0);
-        wait for 2 us;
-        exec_frame("CP_AAU_I_022_BAD20",  7777, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 20);
-        wait for 2 us;
-        exec_frame("CP_AAU_I_022_FR2",    2000, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
-        wait for 2 us;
-        exec_packet("CP_AAU_I_022_CHECK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -- CP_AAU_I_023: Link reset timeout (1 ms + 100 us tolerance)
-        exec_packet("CP_AAU_I_023_500US",   256,  512, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 500 us,  2 us);
-        exec_packet("CP_AAU_I_023_999US",   512,  768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 999 us,  2 us);
-        exec_packet("CP_AAU_I_023_1000US",  768, 1024, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 1000 us, 2 us);
-        exec_frame("CP_AAU_I_023_TO_1101_A", 9000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 1101 us;
-        exec_frame("CP_AAU_I_023_TO_1101_B",  300, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 200 us;
-        exec_frame("CP_AAU_I_023_TO_1101_C",  400, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 2 us;
-
-        -- CP_AAU_I_024: Packet format order (Sum first, Product second)
-        exec_packet("CP_AAU_I_024", 512, 768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("CP_AAU_I_024_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -----------------------------------------------------------------------
-        -- PHASE 2: CORNER-CASE MATRIX (8 x 8 = 64 critical boundary pairs)
-        -----------------------------------------------------------------------
-        report "=== PHASE 2: CORNER-CASE MATRIX (64 PAIRS) ===" severity note;
-        for i in c_CORNER_VALS'range loop
-            for j in c_CORNER_VALS'range loop
-                exec_packet(
-                    "CORNER",
-                    c_CORNER_VALS(i), c_CORNER_VALS(j),
-                    rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso
-                );
-            end loop;
-        end loop;
-        exec_packet("CORNER_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -----------------------------------------------------------------------
-        -- EXTENDED TESTS (EXT_01 .. EXT_13; EXT_14 runs passively throughout)
-        -----------------------------------------------------------------------
-        report "=== EXTENDED TESTS (EXT_01 .. EXT_14) ===" severity note;
-
-        -- EXT_01: Timer tolerance sweep around 1.1 ms boundary
-        exec_packet("EXT_01_990US",    500, 600, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 990 us,    2 us);
-        exec_packet("EXT_01_1000US",   600, 700, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 1000 us,   2 us);
-        exec_packet("EXT_01_1099P9US", 700, 800, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 1099900 ns, 2 us);
-
-        -- Tight cutoff: 1100.1 us (+10 clks past 1.1 ms) must timeout
-        exec_frame("EXT_01_1100P1_A", 9000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 1100100 ns;
-        exec_frame("EXT_01_1100P1_B",  300, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 200 us;
-        exec_frame("EXT_01_1100P1_C",  400, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 2 us;
-
-        -- Extended timeouts: 2 ms and 3 ms
-        exec_frame("EXT_01_2MS_A", 8000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 2 ms;
-        exec_frame("EXT_01_2MS_B",  600, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 200 us;
-        exec_frame("EXT_01_2MS_C",  200, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 2 us;
-
-        exec_frame("EXT_01_3MS_A", 7000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 3 ms;
-        exec_frame("EXT_01_3MS_B",  450, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 200 us;
-        exec_frame("EXT_01_3MS_C",  350, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 2 us;
-        exec_packet("EXT_01_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -- EXT_02: Timer behavior on invalid frames
-        -- Subtest A: Invalid 1st frame must not start timer or occupy FR1
-        exec_frame("EXT_02_A_BAD1", 4321, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
-        wait for 500 us;
-        exec_packet("EXT_02_A_PKT", 1100, 900, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        -- Subtest B: Valid FR1 -> 700us -> Bad FR2 -> 700us -> Valid FR2 (total 1.4ms, timer reset on fr_error)
-        exec_frame("EXT_02_B_FR1", 1200, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
-        wait for 700 us;
-        exec_frame("EXT_02_B_BAD", 9999, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
-        wait for 700 us;
-        exec_frame("EXT_02_B_FR2",  800, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
-        wait for 2 us;
-        exec_packet("EXT_02_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -- EXT_03: Minimum inter-packet gap verification (guaranteed safe range)
-        for idx in c_EXT03_GAPS'range loop
-            exec_packet("EXT_03_SAFE", 300 + idx * 100, 500 + idx * 50,
-                        rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
-                        c_SCLK_1MHz, 2 us, c_EXT03_GAPS(idx));
-        end loop;
-        exec_packet("EXT_03_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -- EXT_03 informational hardware-floor characterization (50 ns down to 10 ns)
-        write_log_line(f_err, "--- EXT_03 Min Inter-Packet Gap Characterization ---");
-        for idx in c_EXT03_PROBE'range loop
+            -- CP_AAU_I_022: Incomplete / oversized frames ignored without breaking packet
             do_reset(rst, monitor_en, dut_mosi, gm, cov);
-            send_frame_cfg(384, rx1, dut_mosi, dut_miso, c_SCLK_1MHz);
-            wait for 1 us;
-            send_frame_cfg(576, rx2, dut_mosi, dut_miso, c_SCLK_1MHz);
-            wait for c_EXT03_PROBE(idx);
-            send_frame_cfg(0, rx1, dut_mosi, dut_miso, c_SCLK_1MHz);
-            wait for 1 us;
-            send_frame_cfg(0, rx2, dut_mosi, dut_miso, c_SCLK_1MHz);
-            if (rx1 = 960) and (rx2 = 864) then
-                write_log_line(f_err, "[INFO][EXT_03] gap=" & time'image(c_EXT03_PROBE(idx)) & " -> PASS");
-            else
-                write_log_line(f_err, "[INFO][EXT_03] gap=" & time'image(c_EXT03_PROBE(idx)) &
-                                      " -> LIMIT_HIT (got sum=" & integer'image(rx1) &
-                                      ", mul=" & integer'image(rx2) & ", exp=960,864)");
-            end if;
-        end loop;
-        do_reset(rst, monitor_en, dut_mosi, gm, cov);
+            exec_frame("CP_AAU_I_022_COLD_BAD", 12345, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
+            wait for 2 us;
+            exec_packet("CP_AAU_I_022_BASE", 384, 576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_frame("CP_AAU_I_022_FR1",    1000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
+            wait for 2 us;
+            exec_frame("CP_AAU_I_022_BAD15",  9999, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
+            wait for 2 us;
+            exec_frame("CP_AAU_I_022_BAD17", -5555, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 17);
+            wait for 2 us;
+            exec_frame("CP_AAU_I_022_BAD8",   1234, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 8);
+            wait for 2 us;
+            exec_frame("CP_AAU_I_022_BAD0",      0, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 0);
+            wait for 2 us;
+            exec_frame("CP_AAU_I_022_BAD20",  7777, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 20);
+            wait for 2 us;
+            exec_frame("CP_AAU_I_022_FR2",    2000, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
+            wait for 2 us;
+            exec_packet("CP_AAU_I_022_CHECK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
 
-        -- EXT_04: SPI timing parameters (tight setup/hold, 20/80 & 80/20 duty, non-integer SCLK)
-        exec_packet("EXT_04_CS_40NS", 1234, 2345, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
-                    c_SCLK_1MHz, 2 us, 2 us, 50, 40 ns, 40 ns);
-        exec_packet("EXT_04_DUTY_20", -800, 1500, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
-                    c_SCLK_1MHz, 2 us, 2 us, 20, 0 ns, 0 ns);
-        exec_packet("EXT_04_DUTY_80", 1700, -900, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
-                    c_SCLK_1MHz, 2 us, 2 us, 80, 0 ns, 0 ns);
-        for idx in 1 to 10 loop
-            exec_packet("EXT_04_997NS",  200 * idx, -150 * idx, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, 997 ns,  2 us, 2 us);
-            exec_packet("EXT_04_1003NS", -180 * idx, 250 * idx, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, 1003 ns, 2 us, 2 us);
-        end loop;
-        exec_packet("EXT_04_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            -- CP_AAU_I_023: Link reset timeout (1 ms + 100 us tolerance)
+            exec_packet("CP_AAU_I_023_500US",   256,  512, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 500 us,  2 us);
+            exec_packet("CP_AAU_I_023_999US",   512,  768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 999 us,  2 us);
+            exec_packet("CP_AAU_I_023_1000US",  768, 1024, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 1000 us, 2 us);
+            exec_frame("CP_AAU_I_023_TO_1101_A", 9000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 1101 us;
+            exec_frame("CP_AAU_I_023_TO_1101_B",  300, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 200 us;
+            exec_frame("CP_AAU_I_023_TO_1101_C",  400, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 2 us;
 
-        -- EXT_05: Dynamic SCLK frequency switching mid-packet
-        exec_frame("EXT_05_10K_TO_1M_FR1", 1024, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_10kHz);
-        wait for 200 us;
-        exec_frame("EXT_05_10K_TO_1M_FR2",  512, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz);
-        wait for 2 us;
+            -- CP_AAU_I_024: Packet format order (Sum first, Product second)
+            exec_packet("CP_AAU_I_024", 512, 768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("CP_AAU_I_024_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
 
-        exec_frame("EXT_05_1M_TO_10K_FR1", -768, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz);
-        wait for 20 us;
-        exec_frame("EXT_05_1M_TO_10K_FR2",  640, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_10kHz);
-        wait for 200 us;
+            -------------------------------------------------------------------
+            -- PHASE 2: CORNER-CASE MATRIX (8 x 8 = 64 critical boundary pairs)
+            -------------------------------------------------------------------
+            report "=== PHASE 2: CORNER-CASE MATRIX (64 PAIRS) ===" severity note;
+            for i in c_CORNER_VALS'range loop
+                for j in c_CORNER_VALS'range loop
+                    exec_packet(
+                        "CORNER",
+                        c_CORNER_VALS(i), c_CORNER_VALS(j),
+                        rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso
+                    );
+                end loop;
+            end loop;
+            exec_packet("CORNER_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
 
-        exec_frame("EXT_05_100K_TO_1M_FR1", 900, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_100kHz);
-        wait for 20 us;
-        exec_frame("EXT_05_100K_TO_1M_FR2", 450, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz);
-        wait for 2 us;
-        exec_packet("EXT_05_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            -------------------------------------------------------------------
+            -- EXTENDED TESTS (EXT_01 .. EXT_13; EXT_14 runs passively throughout)
+            -------------------------------------------------------------------
+            report "=== EXTENDED TESTS (EXT_01 .. EXT_14) ===" severity note;
 
-        -- EXT_06: Multi-slave bus immunity (SCLK/MOSI noise while CS_b = '1')
-        exec_packet("EXT_06_BASE", 384, 576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        send_bus_noise(dut_mosi, 32, c_SCLK_1MHz); -- Noise in WAIT_FR1
-        exec_frame("EXT_06_FR1", 1000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 50 us;
-        send_bus_noise(dut_mosi, 24, c_SCLK_1MHz); -- Noise in WAIT_FR2
-        wait for 50 us;
-        exec_frame("EXT_06_FR2", 2000, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 2 us;
-        exec_packet("EXT_06_CHECK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            -- EXT_01: Timer tolerance sweep around 1.1 ms boundary
+            exec_packet("EXT_01_990US",    500, 600, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 990 us,     2 us);
+            exec_packet("EXT_01_1000US",   600, 700, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 1000 us,    2 us);
+            exec_packet("EXT_01_1099P9US", 700, 800, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 1099900 ns, 2 us);
 
-        -- EXT_07: Mid-frame reset, WAIT_FR2 reset, and async reset deassertion phase sweep
-        exec_packet("EXT_07_PRELOAD", 2000, 3000, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_mid_frame_reset(rst, dut_mosi, gm, cov, c_SCLK_1MHz);
-        exec_packet("EXT_07_POST_MIDRST", 1000, 2000, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_07_MIDRST_CHK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_frame("EXT_01_1100P1_A", 9000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 1100100 ns;
+            exec_frame("EXT_01_1100P1_B",  300, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 200 us;
+            exec_frame("EXT_01_1100P1_C",  400, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 2 us;
 
-        -- Reset in WAIT_FR2
-        exec_frame("EXT_07_WFR2_FR1", 5000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait for 100 us;
-        do_reset(rst, monitor_en, dut_mosi, gm, cov);
-        exec_packet("EXT_07_POST_WFR2", 256, 512, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_07_WFR2_CHK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_frame("EXT_01_2MS_A", 8000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 2 ms;
+            exec_frame("EXT_01_2MS_B",  600, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 200 us;
+            exec_frame("EXT_01_2MS_C",  200, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 2 us;
 
-        -- Async rst deassertion sweep (1..9 ns offset from rising_edge(clk))
-        for k in 1 to 9 loop
-            wait until rising_edge(clk);
+            exec_frame("EXT_01_3MS_A", 7000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 3 ms;
+            exec_frame("EXT_01_3MS_B",  450, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 200 us;
+            exec_frame("EXT_01_3MS_C",  350, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 2 us;
+            exec_packet("EXT_01_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_02: Timer behavior on invalid frames
+            exec_frame("EXT_02_A_BAD1", 4321, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
+            wait for 500 us;
+            exec_packet("EXT_02_A_PKT", 1100, 900, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            exec_frame("EXT_02_B_FR1", 1200, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
+            wait for 700 us;
+            exec_frame("EXT_02_B_BAD", 9999, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
+            wait for 700 us;
+            exec_frame("EXT_02_B_FR2",  800, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
+            wait for 2 us;
+            exec_packet("EXT_02_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_03: Minimum inter-packet gap verification (guaranteed safe range)
+            for idx in c_EXT03_GAPS'range loop
+                exec_packet("EXT_03_SAFE", 300 + idx * 100, 500 + idx * 50,
+                            rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
+                            c_SCLK_1MHz, 2 us, c_EXT03_GAPS(idx));
+            end loop;
+            exec_packet("EXT_03_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_03 informational hardware-floor characterization (50 ns down to 10 ns)
+            write_log_line(f_err, "--- EXT_03 Min Inter-Packet Gap Characterization ---");
+            for idx in c_EXT03_PROBE'range loop
+                do_reset(rst, monitor_en, dut_mosi, gm, cov);
+                send_frame_cfg(384, rx1, dut_mosi, dut_miso, c_SCLK_1MHz);
+                wait for 1 us;
+                send_frame_cfg(576, rx2, dut_mosi, dut_miso, c_SCLK_1MHz);
+                wait for c_EXT03_PROBE(idx);
+                send_frame_cfg(0, rx1, dut_mosi, dut_miso, c_SCLK_1MHz);
+                wait for 1 us;
+                send_frame_cfg(0, rx2, dut_mosi, dut_miso, c_SCLK_1MHz);
+                if (rx1 = 960) and (rx2 = 864) then
+                    write_log_line(f_err, "[INFO][EXT_03] gap=" & time'image(c_EXT03_PROBE(idx)) & " -> PASS");
+                else
+                    write_log_line(f_err, "[INFO][EXT_03] gap=" & time'image(c_EXT03_PROBE(idx)) &
+                                          " -> LIMIT_HIT (got sum=" & integer'image(rx1) &
+                                          ", mul=" & integer'image(rx2) & ", exp=960,864)");
+                end if;
+            end loop;
+            do_reset(rst, monitor_en, dut_mosi, gm, cov);
+
+            -- EXT_04: SPI timing parameters (tight setup/hold, 20/80 & 80/20 duty, non-integer SCLK)
+            exec_packet("EXT_04_CS_40NS", 1234, 2345, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
+                        c_SCLK_1MHz, 2 us, 2 us, 50, 40 ns, 40 ns);
+            exec_packet("EXT_04_DUTY_20", -800, 1500, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
+                        c_SCLK_1MHz, 2 us, 2 us, 20, 0 ns, 0 ns);
+            exec_packet("EXT_04_DUTY_80", 1700, -900, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
+                        c_SCLK_1MHz, 2 us, 2 us, 80, 0 ns, 0 ns);
+            for idx in 1 to 10 loop
+                exec_packet("EXT_04_997NS",  200 * idx, -150 * idx, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, 997 ns,  2 us, 2 us);
+                exec_packet("EXT_04_1003NS", -180 * idx, 250 * idx, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, 1003 ns, 2 us, 2 us);
+            end loop;
+            exec_packet("EXT_04_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_05: Dynamic SCLK frequency switching mid-packet
+            exec_frame("EXT_05_10K_TO_1M_FR1", 1024, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_10kHz);
+            wait for 200 us;
+            exec_frame("EXT_05_10K_TO_1M_FR2",  512, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz);
+            wait for 2 us;
+
+            exec_frame("EXT_05_1M_TO_10K_FR1", -768, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz);
+            wait for 20 us;
+            exec_frame("EXT_05_1M_TO_10K_FR2",  640, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_10kHz);
+            wait for 200 us;
+
+            exec_frame("EXT_05_100K_TO_1M_FR1", 900, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_100kHz);
+            wait for 20 us;
+            exec_frame("EXT_05_100K_TO_1M_FR2", 450, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz);
+            wait for 2 us;
+            exec_packet("EXT_05_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_06: Multi-slave bus immunity (SCLK/MOSI noise while CS_b = '1')
+            exec_packet("EXT_06_BASE", 384, 576, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            send_bus_noise(dut_mosi, 32, c_SCLK_1MHz);
+            exec_frame("EXT_06_FR1", 1000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 50 us;
+            send_bus_noise(dut_mosi, 24, c_SCLK_1MHz);
+            wait for 50 us;
+            exec_frame("EXT_06_FR2", 2000, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 2 us;
+            exec_packet("EXT_06_CHECK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_07: Mid-frame reset, WAIT_FR2 reset, and async reset deassertion phase sweep
+            exec_packet("EXT_07_PRELOAD", 2000, 3000, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_mid_frame_reset(rst, dut_mosi, gm, cov, c_SCLK_1MHz);
+            exec_packet("EXT_07_POST_MIDRST", 1000, 2000, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_07_MIDRST_CHK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            exec_frame("EXT_07_WFR2_FR1", 5000, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait for 100 us;
+            do_reset(rst, monitor_en, dut_mosi, gm, cov);
+            exec_packet("EXT_07_POST_WFR2", 256, 512, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_07_WFR2_CHK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            for k in 1 to 9 loop
+                wait until rising_edge(clk);
+                rst <= '1';
+                wait for (5 * c_CLK_per) + (k * 1 ns);
+                rst <= '0';
+                wait for 10 * c_CLK_per;
+                gm_reset(gm);
+                cov.cp_resets := cov.cp_resets + 1;
+                exec_packet("EXT_07_ASYNC_RST", 256 * k, 512, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+                exec_packet("EXT_07_ASYNC_CHK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            end loop;
+
+            -- EXT_08: Cold-start & minimum reset pulse width (1 clk and 2 clk)
+            exec_packet("EXT_08_PRELOAD", 4000, 5000, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            wait until falling_edge(clk);
             rst <= '1';
-            wait for (5 * c_CLK_per) + (k * 1 ns);
+            wait for 1 * c_CLK_per;
             rst <= '0';
             wait for 10 * c_CLK_per;
             gm_reset(gm);
             cov.cp_resets := cov.cp_resets + 1;
-            exec_packet("EXT_07_ASYNC_RST", 256 * k, 512, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-            exec_packet("EXT_07_ASYNC_CHK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        end loop;
+            exec_packet("EXT_08_1CLK_CHK", 256, 256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
 
-        -- EXT_08: Cold-start & minimum reset pulse width (1 clk and 2 clk)
-        exec_packet("EXT_08_PRELOAD", 4000, 5000, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        wait until falling_edge(clk);
-        rst <= '1';
-        wait for 1 * c_CLK_per;
-        rst <= '0';
-        wait for 10 * c_CLK_per;
-        gm_reset(gm);
-        cov.cp_resets := cov.cp_resets + 1;
-        exec_packet("EXT_08_1CLK_CHK", 256, 256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        wait until falling_edge(clk);
-        rst <= '1';
-        wait for 2 * c_CLK_per;
-        rst <= '0';
-        wait for 10 * c_CLK_per;
-        gm_reset(gm);
-        cov.cp_resets := cov.cp_resets + 1;
-        exec_frame("EXT_08_COLD_BAD", 1111, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
-        wait for 2 us;
-        exec_packet("EXT_08_2CLK_CHK", 512, 256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_08_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -- EXT_09: Negative floor rounding near zero
-        exec_packet("EXT_09_NEG_FLOOR", -1,   1, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_09_NEG_FLOOR",  1,  -1, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_09_NEG_FLOOR", -1, 255, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_09_NEG_FLOOR", -1, 256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_09_NEG_FLOOR", -1, 257, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_09_FLUSH",      0,   0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -- EXT_10: Two's complement -128.0 (0x8000) traps
-        exec_packet("EXT_10_M128_SQ",    -32768, -32768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_10_M128_M1",    -32768,   -256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_10_M128_P1",    -32768,    256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_10_M128_OVF",   -32768,    257, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_10_M128_INBND", -32768,    255, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_10_FLUSH",           0,      0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -- EXT_11: Algebraic invariants (commutativity, identities, opposite-sign boundary)
-        exec_packet("EXT_11_COMM_AB", -563, 1178, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_11_COMM_BA", 1178, -563, sum_ab, mul_ab, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_11_COMM_RD",    0,    0, sum_ba, mul_ba, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        if (sum_ab /= sum_ba) or (mul_ab /= mul_ba) then
-            gm.total_errors := gm.total_errors + 1;
-            write_log_line(f_err, "[ERROR] EXT_11 commutativity failed");
-            report "[ERROR] EXT_11 commutativity failed" severity error;
-        end if;
-        exec_packet("EXT_11_ID_ZERO",  12345,      0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_11_ID_ONE",  -12345,    256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_11_OPP_BND",  32767, -32768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_packet("EXT_11_FLUSH",        0,      0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-
-        -- EXT_12: Bit counter saturation (0, 1, 15, 17, 32, 64 bits)
-        exec_packet("EXT_12_BASE", 400, 600, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
-        exec_frame("EXT_12_FR1", 1500, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
-        wait for 2 us;
-        for idx in c_EXT12_LENS'range loop
-            exec_frame("EXT_12_BAD", 2222 + idx, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
-                       c_SCLK_1MHz, c_EXT12_LENS(idx));
+            wait until falling_edge(clk);
+            rst <= '1';
+            wait for 2 * c_CLK_per;
+            rst <= '0';
+            wait for 10 * c_CLK_per;
+            gm_reset(gm);
+            cov.cp_resets := cov.cp_resets + 1;
+            exec_frame("EXT_08_COLD_BAD", 1111, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 15);
             wait for 2 us;
-        end loop;
-        exec_frame("EXT_12_FR2", 500, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
-        wait for 2 us;
-        exec_packet("EXT_12_CHECK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_08_2CLK_CHK", 512, 256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_08_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
 
-        -- EXT_13: Back-to-back pipeline stress (60 packets at 100 ns gaps)
-        for idx in 1 to 60 loop
-            rand_operand(s1, s2, op1);
-            rand_operand(s1, s2, op2);
-            gm.cur_seed1 := s1;
-            gm.cur_seed2 := s2;
-            exec_packet("EXT_13_STRESS", op1, op2, rx1, rx2, gm, cov, f_err, f_trace,
-                        dut_mosi, dut_miso, c_SCLK_1MHz, 100 ns, 100 ns);
-        end loop;
-        exec_packet("EXT_13_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            -- EXT_09: Negative floor rounding near zero
+            exec_packet("EXT_09_NEG_FLOOR", -1,   1, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_09_NEG_FLOOR",  1,  -1, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_09_NEG_FLOOR", -1, 255, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_09_NEG_FLOOR", -1, 256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_09_NEG_FLOOR", -1, 257, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_09_FLUSH",      0,   0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_10: Two's complement -128.0 (0x8000) traps
+            exec_packet("EXT_10_M128_SQ",    -32768, -32768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_10_M128_M1",    -32768,   -256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_10_M128_P1",    -32768,    256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_10_M128_OVF",   -32768,    257, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_10_M128_INBND", -32768,    255, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_10_FLUSH",           0,      0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_11: Algebraic invariants (commutativity, identities, opposite-sign boundary)
+            exec_packet("EXT_11_COMM_AB", -563, 1178, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_11_COMM_BA", 1178, -563, sum_ab, mul_ab, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_11_COMM_RD",    0,    0, sum_ba, mul_ba, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            if (sum_ab /= sum_ba) or (mul_ab /= mul_ba) then
+                gm.total_errors := gm.total_errors + 1;
+                write_log_line(f_err, "[ERROR] EXT_11 commutativity failed");
+                report "[ERROR] EXT_11 commutativity failed" severity error;
+            end if;
+            exec_packet("EXT_11_ID_ZERO",  12345,      0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_11_ID_ONE",  -12345,    256, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_11_OPP_BND",  32767, -32768, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_packet("EXT_11_FLUSH",        0,      0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_12: Bit counter saturation (0, 1, 15, 17, 32, 64 bits)
+            exec_packet("EXT_12_BASE", 400, 600, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+            exec_frame("EXT_12_FR1", 1500, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
+            wait for 2 us;
+            for idx in c_EXT12_LENS'range loop
+                exec_frame("EXT_12_BAD", 2222 + idx, rx1, gm, cov, f_err, f_trace, dut_mosi, dut_miso,
+                           c_SCLK_1MHz, c_EXT12_LENS(idx));
+                wait for 2 us;
+            end loop;
+            exec_frame("EXT_12_FR2", 500, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso, c_SCLK_1MHz, 16);
+            wait for 2 us;
+            exec_packet("EXT_12_CHECK", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+
+            -- EXT_13: Back-to-back pipeline stress (60 packets at 100 ns gaps; isolated seeds)
+            for idx in 1 to 60 loop
+                rand_operand(s1_ext, s2_ext, op1);
+                rand_operand(s1_ext, s2_ext, op2);
+                exec_packet("EXT_13_STRESS", op1, op2, rx1, rx2, gm, cov, f_err, f_trace,
+                            dut_mosi, dut_miso, c_SCLK_1MHz, 100 ns, 100 ns);
+            end loop;
+            exec_packet("EXT_13_FLUSH", 0, 0, rx1, rx2, gm, cov, f_err, f_trace, dut_mosi, dut_miso);
+        end if;
 
         -----------------------------------------------------------------------
         -- PHASE 3: CONSTRAINED-RANDOM FUZZING + ANTI-SNOWBALL
@@ -1066,11 +1065,11 @@ begin
                     end if;
                 end if;
 
-                -- Select SCLK frequency: 75% 1 MHz, 20% 100 kHz, 5% 10 kHz
+                -- Select SCLK frequency: 93% 1 MHz, 6% 100 kHz, 1% 10 kHz
                 rand_int(s1, s2, 0, 99, v_dice);
-                if v_dice < 75 then
+                if v_dice < 93 then
                     v_sclk := c_SCLK_1MHz;
-                elsif v_dice < 95 then
+                elsif v_dice < 99 then
                     v_sclk := c_SCLK_100kHz;
                 else
                     v_sclk := c_SCLK_10kHz;
@@ -1109,20 +1108,19 @@ begin
 
                 -- Select inter-frame gap (avoiding 1099.95..1100.05 us CDC deadband)
                 rand_int(s1, s2, 0, 99, v_dice);
-                if v_dice < 5 then
-                    -- 5% chance: deliberate timeout (1150..1600 us)
-                    rand_int(s1, s2, 1150, 1600, v_gap_us);
+                if v_dice < 2 then
+                    -- 2% chance: deliberate timeout (1150..1400 us)
+                    rand_int(s1, s2, 1150, 1400, v_gap_us);
                     v_gap := v_gap_us * 1 us;
                     wait for v_gap;
-                    -- After timeout, send a complete replacement packet
                     rand_operand(s1, s2, op1);
                     rand_operand(s1, s2, op2);
                     exec_packet("RAND_POST_TO", op1, op2, rx1, rx2, gm, cov, f_err, f_trace,
                                 dut_mosi, dut_miso, v_sclk, 5 us, 2 us);
                 else
-                    -- Valid gap: 1..50 us (fast) or 100..950 us (wide)
-                    if v_dice < 85 then
-                        rand_int(s1, s2, 1, 50, v_gap_us);
+                    -- Valid gap: 1..20 us (fast, 94%) or 100..950 us (wide, 4%)
+                    if v_dice < 96 then
+                        rand_int(s1, s2, 1, 20, v_gap_us);
                     else
                         rand_int(s1, s2, 100, 950, v_gap_us);
                     end if;

@@ -1,0 +1,73 @@
+name: AAU RTL Verification
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
+  schedule:
+    - cron: "0 2 * * *" # Nightly extended regression at 02:00 UTC
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: "Number of parallel seeded runs"
+        required: true
+        default: "4"
+      packets:
+        description: "Random packets per run (G_NUM_RAND_PKTS)"
+        required: true
+        default: "1000"
+      seed1:
+        description: "Optional fixed G_SEED1 (leave empty for random)"
+        required: false
+        default: ""
+      seed2:
+        description: "Optional fixed G_SEED2 (leave empty for random)"
+        required: false
+        default: ""
+
+jobs:
+  ghdl-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install GHDL (GCC backend)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ghdl-gcc
+          ghdl-gcc --version
+
+      - name: Run Verification Regression
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            RUNS="${{ inputs.runs }}"
+            PKTS="${{ inputs.packets }}"
+            EXTRA=""
+            if [ -n "${{ inputs.seed1 }}" ] && [ -n "${{ inputs.seed2 }}" ]; then
+              EXTRA="--seed1 ${{ inputs.seed1 }} --seed2 ${{ inputs.seed2 }}"
+            fi
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            # Nightly extended regression (~15-25 min on 2-4 vCPU runner)
+            RUNS="4"
+            PKTS="1000"
+            EXTRA=""
+          else
+            # Fast Push / PR verification gate (~2-3 min, ~1,700 MISO checks)
+            RUNS="4"
+            PKTS="150"
+            EXTRA=""
+          fi
+
+          python3 scripts/run_regression.py --runs "$RUNS" --packets "$PKTS" $EXTRA
+
+      - name: Upload Verification Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aau-verification-logs-${{ github.run_number }}
+          path: logs/
+          retention-days: 14
