@@ -255,7 +255,18 @@ def run_worker(
             "-generic_top", f"G_LOG_ALL={log_str}",
             "work.tb_aau",
         ]
-        elab_proc = subprocess.run(elab_cmd, cwd=work_dir, capture_output=True, text=True)
+         # Windows compatibility: preserve generic name=value pairs.
+        arg_file = work_dir / "xelab_args.txt"
+        arg_file.write_text(
+            "\n".join(f'"{a}"' if "=" in a else a for a in elab_cmd[1:]),
+            encoding="ascii",
+        )
+        elab_proc = subprocess.run(
+            [elab_cmd[0], "-f", arg_file.name],
+            cwd=work_dir,
+            capture_output=True,
+            text=True,
+        )
         if elab_proc.returncode != 0:
             returncode = elab_proc.returncode
             diag_output = "--- XELAB STDOUT ---\n" + elab_proc.stdout + "\n--- XELAB STDERR ---\n" + elab_proc.stderr
