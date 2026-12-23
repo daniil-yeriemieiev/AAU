@@ -15,5 +15,7 @@ foreach cell [get_cells -hier -filter {NAME =~ "*_meta*" || NAME =~ "*_sync*"}] 
 # 2. Generate detailed Clock Domain Crossing (CDC) report
 report_cdc -details -file cdc_report.rpt
 
-# 3. Generate Artix-7 synchronizer MTBF report
-report_synchronizer_mtbf -file mtbf_report.rpt
+
+# 3. MTBF limitation for Artix-7
+puts "Numerical MTBF reporting is not supported for Artix-7."
+puts "Use CDC analysis and synchronizer design review instead."
