@@ -11,7 +11,7 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
 ## Team Members
 | Name | Responsibility |
 | :--- | :--- |
-| [**Riabchuk Rostyslav**](https://github.com/Aztecus77) | [SPI interface](./src/spi_if.vhd), Documentation, Functionality and Quality Inspection |
+| [**Riabchuk Rostyslav**](https://github.com/Aztecus77) | [SPI interface](./src/spi_if.vhd), Documentation,  Design Review, Verification & Testing, Synthesis & Implementation Analysis |
 | [**Daniil Yeriemieiev**](https://github.com/daniil-yeriemieiev) | [Packet Control](./src/pkt_ctrl.vhd), [Arith Unit](./src/arith_unit.vhd), [Top Design](./src/aau.vhd), [Verification Environment](./tests/tb_aau.vhd) |
 
 ## Base Functions
@@ -37,8 +37,8 @@ This repository contains the semester project for the **BPC-NDI** course at Brno
 | ✅ | **REQ_AAU_G_001** | Target technology | The Auxiliary Arithmetic Unit shall be designed for FPGA Xilinx Artix-7. | X | | | | |
 | ✅ | **REQ_AAU_G_002** | Synchronous design | Design shall be fully synchronous, only one clock in the whole design is allowed. | X | | | In all processes within the execution units ([`spi_if`](./src/spi_if.vhd), [`pkt_ctrl`](./src/pkt_ctrl.vhd), [`arith_unit`](./src/arith_unit.vhd)), the sequential logic is strictly enclosed within `if rising_edge(clk) then` blocks. | Only statement `if rising_edge(clk) then` is allowed. |
 | ✅ | **REQ_AAU_G_003** | Output signals | All output signals shall be glitch-free. | X | (X) | | In the [`spi_if`](./src/spi_if.vhd) module, data is shifted out to the `MISO` port directly from a D-flip-flop (`tx_shift` register) without traversing any combinational logic. | `MISO` must be driven directly by a register. |
-| ✅ | **REQ_AAU_G_004** | Input signals | All input signals are asynchronous in nature and proper synchronization technique shall be implemented to ensure no metastability issues can appear. | X | (X) | | The [`spi_if`](./src/spi_if.vhd) module uses a two-stage flip-flop synchronizer chain (`p_sclk_sync`, `p_cs_sync`, `p_mosi_sync`) passing data through intermediate meta-registers to mitigate metastability. A separate set of processes (`p_sclk_edge`, etc.) registers the previous state to enable synchronous edge detection. | Splitting synchronization and edge-memory into separate processes provides clean modularity. |
-| ✅ | **REQ_AAU_G_005** | FSM Safe Implementation | All FSMs should be protected against environmental effects such as SEE to ensure no FSM can stuck in non-operational state. | X | (X) | | The `when others =>` clause is implemented in all FSMs to handle undefined states, routing them safely to a known IDLE/reset condition. | Synthesis attribute like `fsm_safe_state` can also be considered. |
+| ✅ | **REQ_AAU_G_004** | Input signals | All input signals are asynchronous in nature and proper synchronization technique shall be implemented to ensure no metastability issues can appear. | X | (X) | | Two-stage synchronizers with the `ASYNC_REG` attribute are implemented for `SCLK`, `CS_b`, `MOSI` and `rst`. | Post-synthesis and post-implementation CDC analysis identified four CDC-3 synchronizer paths with no reported CDC warnings or critical violations. |
+| ✅ | **REQ_AAU_G_005** | FSM Safe Implementation | All FSMs should be protected against environmental effects such as SEE to ensure no FSM can stuck in non-operational state. | X | (X) | | The `fsm_safe_state = "reset_state"` attribute provides Hamming-2 state encoding and recovery to `WAIT_FR1`. | Confirmed by synthesis and post-synthesis single-bit fault injection (EXT_15). |
 | 🔳 | **REQ_AAU_G_006** | Documentation | As a minimum, following points shall be documented: Development flow, Description of design, Verification plan, Verification description, Verification report, Implementation report. | X | | | | |
 | ✅ | **REQ_AAU_F_010** | Auxiliary Arithmetic Unit | The Arithmetic Unit shall perform two operations with signed numbers, addition and multiplication. | X | | | All mathematical signals inside [`arith_unit`](./src/arith_unit.vhd) utilize the standard VHDL `signed` type. | Standard (important: signed numbers). |
 | ✅ | **REQ_AAU_F_011** | Format of numbers | The AAU shall perform operations in fixed-point arithmetic with 16 bit numbers, where whole part is 8 bits and fractional part is 8 bits. | | X | | [`CP_AAU_F_011`](#cp_aau_f_011) | Implicit in `signed(15 downto 0)`. Align bits properly after multiplication. |
@@ -182,7 +182,7 @@ In addition to the mandatory requirements, the following stress, timing, robustn
 | :--- | :--- | :---: | :--- |
 | **EXT_01** | Timer Tolerance Sweep | S | Sweeps inter-frame delay around the `1.1 ms` threshold (`990 us`, `1000 us`, `1099.9 us`, `1100 us ± 5·clk`, `1101 us`, `2 ms`, `3 ms`) to verify exact timeout cutoff and synchronizer latency margin. |
 | **EXT_02** | Timer Behavior on Invalid Frames | S | Tests two cases: (1) corrupted 1st frame followed by `500 us` delay does not start the timer; (2) valid 1st frame $\rightarrow$ `700 us` $\rightarrow$ corrupted 2nd frame $\rightarrow$ `700 us` $\rightarrow$ valid 2nd frame (total `1.4 ms`), verifying documented timer reset behavior on `fr_error`. |
-| **EXT_03** | Min Inter-Packet Gap | S | Compresses the idle gap between consecutive SPI packets from `500 ns` down to `10 ns` to confirm the exact minimum recovery time required by the `spi_if` $\rightarrow$ `pkt_ctrl` $\rightarrow$ `arith_unit` pipeline (~`40–50 ns`). |
+| **EXT_03** | Min Inter-Packet Gap | S | Verifies inter-packet gaps from 50 ns to 500 ns. An additional characterization sweep from 50 ns down to 10 ns identifies pipeline latency limitations. RTL testing showed correct operation at 40 ns and 50 ns, while gaps of 30 ns and below could result in stale addition data. These boundary observations are logged separately as LIMIT_HIT. |
 | **EXT_04** | SPI Timing Parameters | S | Verifies minimum `CS_b` setup/hold margins, asymmetric `SCLK` duty cycles (`20/80` and `80/20`), and non-integer-multiple `SCLK` periods (`997 ns`, `1003 ns`) to sweep all phase alignments against the `10 ns` system clock. |
 | **EXT_05** | Dynamic `SCLK` Switching | S | Changes `SCLK` frequency mid-packet (e.g., Frame 1 at `10 kHz`, Frame 2 at `1 MHz` and vice versa) to verify frequency independence between frames. |
 | **EXT_06** | Multi-Slave Bus Immunity | S | Drives continuous `SCLK` and `MOSI` traffic while `CS_b = '1'` (both in `WAIT_FR1` and `WAIT_FR2`) to ensure AAU ignores transactions addressed to other SPI slaves. |
@@ -192,10 +192,10 @@ In addition to the mandatory requirements, the following stress, timing, robustn
 | **EXT_10** | Two's Complement `-128.0` Traps | S | Verifies edge cases of `0x8000`: `0x8000 * 0x8000` $\rightarrow$ `0x7FFF`, `0x8000 * 0xFF00` (`-128 * -1`) $\rightarrow$ `0x7FFF`, `0x8000 * 0x0100` (`-128 * +1`) $\rightarrow$ `0x8000`, and `0x8000 * 0x0101` (`-128.5`) $\rightarrow$ `0x8000` (exact negative multiplication overflow boundary). |
 | **EXT_11** | Algebraic Invariants | S | Verifies commutativity (`(A, B)` vs `(B, A)`), additive/multiplicative identities (`+0`, `*0`, `*1.0`), and opposite-sign boundary addition (`0x7FFF + 0x8000 = 0xFFFF`) without false overflow. |
 | **EXT_12** | Bit Counter Saturation | S | Sends frames of length `0`, `1`, `15`, `17`, `32`, and `64` bits to verify `bit_counter` saturates at `G_BITS + 1` without wrapping back to `16`. |
-| **EXT_13** | Back-to-Back Pipeline Stress | S | Streams 50+ consecutive valid packets at minimal inter-frame and inter-packet spacing to verify zero pipeline hazards or stale-data leakage. |
-| **EXT_14** | `MISO` Glitch & Unknown-State Monitor | S | Passive monitor ensures `MISO` remains strictly free of `'U'`/`'X'` states and glitch transitions across all RTL and Post-Implementation simulations. |
-| **EXT_15** | FSM SEE Recovery (`REQ_AAU_G_005`) | R / S (Post-Synth) | Confirms Vivado synthesis preserves `fsm_safe_state = "reset_state"`, followed by Post-Synthesis simulation using Tcl `add_force` to inject illegal one-hot states (e.g., `"0000"`, `"1111"`) and observe automatic recovery to `WAIT_FR1`. |
-| **EXT_16** | Synchronizer MTBF Analysis (Artix-7) | A | Analytical calculation using $\text{MTBF} = \frac{e^{t_{res}/\tau}}{T_0 \cdot f_{clk} \cdot f_{data}}$ combined with Vivado `report_synchronizer_mtbf` after Place & Route (with `ASYNC_REG = "TRUE"` applied to all 2-FF chains). |
+| **EXT_13** | Back-to-Back Pipeline Stress | S | Streams 60 consecutive valid packets at 1 MHz SCLK with 100 ns inter-frame and inter-packet gaps to verify pipeline operation and detect stale-data leakage. |
+| **EXT_14** | MISO Glitch & Unknown-State Monitor | S | Checks for invalid logic states, glitches and asynchronous MISO transitions during RTL simulation. For netlist functional simulations, exact clock-edge checking is disabled via `G_CHECK_SYNC_MISO=false` to account for primitive propagation delays. Logic-state and short-pulse checks remain active. |
+| **EXT_15** | FSM SEE Recovery (`REQ_AAU_G_005`) | R / S (Post-Synth) | Confirms Hamming-2 encoding using `fsm_safe_state = "reset_state"`. The [Tcl test](./scripts/vivado_see_test.tcl) injects a single-bit fault into RX_FR1 (011), producing an illegal state (001), and automatically verifies recovery to WAIT_FR1 (000). Successfully validated in Vivado 2025.2. |
+| **EXT_16** | Synchronizer Reliability Analysis (Artix-7) | A | Evaluates two-stage synchronizers using `ASYNC_REG`, CDC analysis, physical placement and inter-stage timing analysis after Place & Route. Vivado 2025.2 does not support `report_synchronizer_mtbf` for 7 Series devices. A numerical MTBF value has not been established. |
 
 ---
 
@@ -213,13 +213,118 @@ Because SPI responses lag by one packet, a single state desynchronization betwee
 4. **Hard Error Cap:** If `total_errors` reaches a safety ceiling (e.g., `1000`), the run terminates gracefully to avoid flooding disk space during unattended overnight runs.
 
 ### Local Soak Testing & CI Automation
-* **Local Multi-Core Soak Runner (Python + GHDL):** Launches parallel GHDL simulation workers across CPU cores with unique `(G_SEED1, G_SEED2)` pairs for a configurable wall-clock duration (e.g., overnight), aggregating all logs and errors into a single report.
+* **Local Multi-Core Soak Runner (Python + GHDL/XSim):** Launches parallel GHDL simulation workers across CPU cores with unique `(G_SEED1, G_SEED2)` pairs for a configurable wall-clock duration (e.g., overnight), aggregating all logs and errors into a single report.
 * **GitHub Actions CI (`.github/workflows/verify.yml`):**
   * *Push / PR Gate:* Compiles RTL in GHDL and runs Directed + Corner-Case + `1,000` Random packets; uploads `sim_errors.log` as an artifact and fails the check if `total_errors > 0`.
   * *Scheduled / Manual Extended Run:* Supports `workflow_dispatch` / nightly cron jobs with configurable packet count and seeds for extended stress testing.
 
 ---
+## Vivado Verification Workflow
 
+### Project Setup
+
+- Vivado version: 2025.2
+- Target device: xc7a100tcsg324-1 (Artix-7)
+- System clock: 100 MHz
+- Design top: `aau`
+- Simulation top: `tb_aau`
+
+1. Create an RTL project in Vivado.
+2. Add all VHDL design files from `src/`.
+3. Add `tests/tb_aau.vhd` as a simulation source.
+4. Add `constraints/aau_timing.xdc` as a constraint file.
+
+### Synthesis and Implementation
+
+1. Run Synthesis.
+2. Open Synthesized Design and generate CDC reports.
+3. Verify Hamming-2 FSM encoding in the synthesis log.
+4. Run Implementation (Place & Route).
+5. Generate timing, utilization, routing and CDC reports.
+
+Bitstream generation and physical FPGA programming
+are outside the scope of this verification.
+
+### Netlist Functional Simulation
+
+1. Set the testbench generic `G_CHECK_SYNC_MISO=false`.
+2. Run Post-Synthesis Functional Simulation.
+3. Run Post-Implementation Functional Simulation.
+4. Save `sim_errors.log` separately after each run.
+
+The exact clock-edge monitor is disabled for netlist
+simulations to account for primitive propagation delays.
+It remains enabled for RTL verification.
+
+### SEE Fault Injection (EXT_15)
+
+Launch Post-Synthesis Functional Simulation and execute
+`scripts/vivado_see_test.tcl` using the Tcl Console.
+
+The script automatically checks single-bit fault
+injection and FSM recovery to WAIT_FR1.
+
+---
+## Verification Results & Known Limitations
+
+### Functional Verification Results
+
+| Verification method | Result |
+| :--- | :--- |
+| Overnight RTL regression | 597/597 successful runs |
+| Total regression MISO checks | 24,119,702 |
+| Regression errors | 0 |
+| Post-Synthesis Functional Simulation | 1,510 checks, 0 errors |
+| Post-Implementation Functional Simulation | 1,510 checks, 0 errors |
+| FSM SEE Fault Injection (EXT_15) | PASS |
+| CDC Analysis | 4 CDC-3 synchronizer paths |
+
+### Post-Implementation Results
+
+Target device: Xilinx Artix-7 xc7a100tcsg324-1.
+
+| Parameter | Result |
+| :--- | :--- |
+| System clock | 100 MHz |
+| LUTs | 111 |
+| Flip-flops | 218 |
+| DSP blocks | 1 |
+| BRAM blocks | 0 |
+| Worst Negative Slack (WNS) | +5.896 ns |
+| Total Negative Slack (TNS) | 0 ns |
+| Worst Hold Slack (WHS) | +0.128 ns |
+| Total Hold Slack (THS) | 0 ns |
+| Fully routed nets | 300/300 |
+| Routing errors | 0 |
+
+All constrained internal timing paths meet the
+100 MHz clock requirement.
+
+### Known Limitations
+
+- **Pipeline latency:** RTL characterization showed
+  correct operation at inter-packet gaps of 40 ns
+  and above within the tested range. Gaps of 30 ns
+  and below may produce stale addition results.
+  The characterization does not establish a guaranteed
+  minimum gap under all operating conditions.
+
+- **Synchronizer MTBF:** Numerical MTBF estimation
+  remains unresolved due to the lack of support for
+  `report_synchronizer_mtbf` on Artix-7.
+
+- **External interface timing:** Static timing analysis
+  covers internal timing paths. External MISO output
+  timing has not been constrained against a specific
+  SPI master.
+
+- **SEE verification:** Fault injection demonstrates
+  recovery from one tested single-bit FSM fault.
+
+- **Hardware validation:** Physical FPGA programming
+  and laboratory measurements were not performed.
+
+---
 ## Schematic
 
 ![General Schematic](docs/images/top_design.png)
