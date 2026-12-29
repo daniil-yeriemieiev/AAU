@@ -64,6 +64,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import math
 import os
 import random
 import re
@@ -255,7 +256,7 @@ def run_worker(
             "-generic_top", f"G_LOG_ALL={log_str}",
             "work.tb_aau",
         ]
-         # Windows compatibility: preserve generic name=value pairs.
+        # Windows compatibility: preserve generic name=value pairs.
         arg_file = work_dir / "xelab_args.txt"
         arg_file.write_text(
             "\n".join(f'"{a}"' if "=" in a else a for a in elab_cmd[1:]),
@@ -282,7 +283,13 @@ def run_worker(
     err_log = work_dir / "sim_errors.log"
     log_text = err_log.read_text(encoding="utf-8") if err_log.exists() else ""
     parsed = parse_log(log_text)
-    passed = (returncode == 0) and (parsed["status"] == "PASS")
+    passed = (
+        returncode == 0
+        and parsed["status"] == "PASS"
+        and parsed["checks"] > 0
+        and parsed["data_err"] == 0
+        and parsed["miso_err"] == 0
+    )
 
     # Preserve logs on any failure, on run 1 (for coverage reference), or when tracing is enabled
     saved_log = None
@@ -357,6 +364,23 @@ def main() -> int:
         help="Dump full per-frame sim_trace.csv and keep logs for every run (sets G_LOG_ALL=true).",
     )
     args = parser.parse_args()
+
+    if args.runs < 1:
+        parser.error("--runs must be at least 1.")
+
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1.")
+
+    if args.packets < 0:
+        parser.error("--packets cannot be negative.")
+
+    if not math.isfinite(args.duration_min) or args.duration_min < 0:
+        parser.error("--duration-min must be finite and non-negative.")
+
+    if args.packets == 0 and (
+        args.skip_directed or args.runs != 1 or args.duration_min > 0
+    ):
+        parser.error("--packets 0 requires one fixed run with directed tests enabled.")
 
     if (args.seed1 is None) != (args.seed2 is None):
         parser.error("--seed1 and --seed2 must be specified together.")
@@ -443,6 +467,8 @@ def main() -> int:
     total_err = sum(r["data_err"] + r["miso_err"] for r in results)
     total_resyncs = sum(r["resyncs"] for r in results)
 
+    overall_pass = total_runs > 0 and total_checks > 0 and not failed_runs
+
     summary_lines = [
         "=== AAU REGRESSION SUMMARY ===",
         f"Simulator            : {args.sim}",
@@ -452,7 +478,7 @@ def main() -> int:
         f"Total errors         : {total_err}",
         f"Total auto-resyncs   : {total_resyncs}",
         f"Wall-clock time      : {total_wall:.1f} s",
-        f"OVERALL STATUS       : {'PASS' if not failed_runs else 'FAIL'}",
+        f"OVERALL STATUS       : {'PASS' if overall_pass else 'FAIL'}",
     ]
     if failed_runs:
         summary_lines.append("--- FAILED RUNS ---")
@@ -468,7 +494,7 @@ def main() -> int:
     (LOGS_DIR / "regression_summary.txt").write_text(summary_text + "\n", encoding="utf-8")
     print("\n" + summary_text)
 
-    return 0 if not failed_runs else 1
+    return 0 if overall_pass else 1
 
 
 if __name__ == "__main__":
